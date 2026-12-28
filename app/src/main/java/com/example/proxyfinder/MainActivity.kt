@@ -189,9 +189,9 @@ class MainActivity : Activity() {
         // their own checkers recently verified. The app still re-tests every
         // candidate from the user's Android device before showing it as alive.
         val textFeeds = listOf(
-            "https://raw.githubusercontent.com/monosans/proxy-list/main/proxies/all.txt",
-            "https://raw.githubusercontent.com/iplocate/free-proxy-list/main/all-proxies.txt",
-            "https://raw.githubusercontent.com/proxmint/free-proxy-list/main/proxies/all.txt"
+            "https://raw.githubusercontent.com/monosans/proxy-list/main/proxies/http.txt",
+            "https://raw.githubusercontent.com/monosans/proxy-list/main/proxies/socks5.txt",
+            "https://raw.githubusercontent.com/iplocate/free-proxy-list/main/all-proxies.txt"
         )
         for (feedUrl in textFeeds) {
             try {
