@@ -203,7 +203,7 @@ class MainActivity : Activity() {
                     if (response.isSuccessful) {
                         response.body?.string().orEmpty().lineSequence().forEach { rawLine ->
                             val line = rawLine.trim().substringBefore("#")
-                            val match = Regex("^(https?|socks5)://([0-9.]+):(\\\\d+)$",
+                            val match = Regex("^(https?|socks5)://([0-9.]+):(\\d+)$",
                                 RegexOption.IGNORE_CASE).matchEntire(line) ?: return@forEach
                             val scheme = match.groupValues[1].lowercase(Locale.US)
                             val host = match.groupValues[2]
