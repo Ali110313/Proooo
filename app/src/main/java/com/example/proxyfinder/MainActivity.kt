@@ -1,92 +1,150 @@
 package com.example.proxyfinder
 
 import android.app.Activity
-import android.os.Bundle
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.graphics.Typeface
-import android.widget.*
+import android.os.Bundle
+import android.view.ViewGroup
+import android.widget.Button
+import android.widget.LinearLayout
+import android.widget.ScrollView
+import android.widget.TextView
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.jsoup.Jsoup
 import java.net.InetSocketAddress
 import java.net.Proxy
+import java.util.Locale
+import java.util.concurrent.CompletionService
+import java.util.concurrent.ExecutorCompletionService
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 
-data class Candidate(val host: String, val port: Int, val kind: String)
-data class WorkingProxy(val candidate: Candidate, val latencyMs: Long)
+private data class Candidate(val host: String, val port: Int, val kind: String)
+private data class WorkingProxy(val candidate: Candidate, val latencyMs: Long)
 
 class MainActivity : Activity() {
-    private val pool = Executors.newFixedThreadPool(12)
+    private val scanExecutor = Executors.newSingleThreadExecutor()
+    private val testExecutor = Executors.newFixedThreadPool(20)
     private lateinit var status: TextView
     private lateinit var output: TextView
-    private lateinit var scan: Button
+    private lateinit var scanButton: Button
     private var best: WorkingProxy? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        val layout = LinearLayout(this).apply {
+        val content = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(28, 32, 28, 24)
         }
-        layout.addView(TextView(this).apply {
+        content.addView(TextView(this).apply {
             text = "Proxy Finder"
             textSize = 26f
             setTypeface(null, Typeface.BOLD)
         })
-        layout.addView(TextView(this).apply {
-            text = "یافتن و آزمایش خودکار پراکسی‌های HTTP و SOCKS5"
+        content.addView(TextView(this).apply {
+            text = "یافتن و آزمایش پراکسی‌های HTTP و SOCKS5"
             textSize = 16f
         })
-        scan = Button(this).apply {
+        scanButton = Button(this).apply {
             text = "پیدا کردن بهترین پراکسی"
             setOnClickListener { startScan() }
         }
-        status = TextView(this).apply { text = "برای شروع دکمه را بزنید."; textSize = 15f }
+        status = TextView(this).apply {
+            text = "برای شروع دکمه را بزنید."
+            textSize = 15f
+        }
         output = TextView(this).apply { textSize = 15f }
-        layout.addView(scan)
-        layout.addView(status)
-        layout.addView(output)
-        layout.addView(Button(this).apply {
-            text = "کپی Host و Port"
+        content.addView(scanButton)
+        content.addView(status)
+        content.addView(output)
+        content.addView(Button(this).apply {
+            text = "کپی Host:Port"
             setOnClickListener { copyBest() }
         })
-        layout.addView(TextView(this).apply {
-            text = "این برنامه تنظیمات Psiphon را خودکار تغییر نمی‌دهد. اگر نسخه Psiphon شما پراکسی بالادستی را پشتیبانی می‌کند، Host و Port را دستی وارد کنید. پراکسی عمومی ممکن است ناامن باشد؛ برای حساب‌ها و اطلاعات حساس استفاده نکنید."
+        content.addView(TextView(this).apply {
+            text = "این برنامه تنظیمات Psiphon را خودکار تغییر نمی‌دهد. پراکسی‌های عمومی ممکن است ناامن یا ناپایدار باشند؛ برای حساب‌ها و اطلاعات حساس استفاده نکنید."
             textSize = 13f
         })
-        setContentView(ScrollView(this).apply { addView(layout) })
+        setContentView(ScrollView(this).apply {
+            addView(content, ViewGroup.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ))
+        })
     }
 
     private fun startScan() {
-        scan.isEnabled = false
-        status.text = "در حال دریافت فهرست..."
+        scanButton.isEnabled = false
+        status.text = "در حال دریافت فهرست پراکسی‌ها..."
         output.text = ""
         best = null
-        pool.execute {
+
+        scanExecutor.execute {
             try {
-                val candidates = fetchCandidates().distinctBy { "${it.host}:${it.port}:${it.kind}" }.take(180)
-                runOnUiThread { status.text = "${candidates.size} مورد پیدا شد؛ در حال آزمایش..." }
-                val futures = candidates.map { c -> pool.submit<WorkingProxy?> { testProxy(c) } }
-                val alive = futures.mapNotNull {
-                    try { it.get(10, TimeUnit.SECONDS) } catch (_: Exception) { null }
-                }.sortedBy { it.latencyMs }
+                val candidates = fetchCandidates()
+                    .distinctBy { "${it.host}:${it.port}:${it.kind}" }
+                    .take(100)
+
+                if (candidates.isEmpty()) {
+                    runOnUiThread {
+                        scanButton.isEnabled = true
+                        status.text = "هیچ ردیف پراکسی معتبری از سایت خوانده نشد."
+                        output.text = "ساختار صفحه ممکن است تغییر کرده باشد یا سایت دسترسی برنامه را مسدود کرده باشد. کمی بعد دوباره امتحان کنید."
+                    }
+                    return@execute
+                }
+
                 runOnUiThread {
-                    scan.isEnabled = true
-                    if (alive.isEmpty()) {
-                        status.text = "پراکسی قابل‌استفاده‌ای پیدا نشد."
-                        output.text = "ممکن است سایت در دسترس نباشد یا پراکسی‌ها غیرفعال باشند."
+                    status.text = "${candidates.size} پراکسی دریافت شد؛ تست اتصال شروع شد..."
+                }
+
+                val completion: CompletionService<WorkingProxy?> =
+                    ExecutorCompletionService(testExecutor)
+                candidates.forEach { candidate ->
+                    completion.submit<WorkingProxy?> { testProxy(candidate) }
+                }
+
+                val working = mutableListOf<WorkingProxy>()
+                var completed = 0
+                val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(35)
+
+                while (completed < candidates.size) {
+                    val remaining = deadline - System.nanoTime()
+                    if (remaining <= 0) break
+                    val future = completion.poll(remaining, TimeUnit.NANOSECONDS) ?: break
+                    try {
+                        future.get()?.let { working.add(it) }
+                    } catch (_: Exception) {
+                        // One failed proxy must not stop the rest of the scan.
+                    }
+                    completed++
+                    if (completed % 5 == 0 || completed == candidates.size) {
+                        val done = completed
+                        val alive = working.size
+                        runOnUiThread {
+                            status.text = "تست‌شده: $done از ${candidates.size} | پاسخ‌گو: $alive"
+                        }
+                    }
+                }
+
+                val sorted = working.sortedBy { it.latencyMs }
+                runOnUiThread {
+                    scanButton.isEnabled = true
+                    if (sorted.isEmpty()) {
+                        status.text = "از ${candidates.size} مورد، هیچ‌کدام در تست پاسخ ندادند."
+                        output.text = "این نتیجه لزوماً به معنی خرابی دریافت فهرست نیست؛ پراکسی‌های رایگان ممکن است خاموش باشند یا اتصال آن‌ها از شبکه شما مسدود باشد."
                     } else {
-                        best = alive.first()
-                        status.text = "${alive.size} پراکسی پاسخ دادند."
+                        best = sorted.first()
+                        status.text = "${sorted.size} پراکسی اتصال موفق داشتند."
                         output.text = buildString {
-                            append("بهترین گزینه: ${alive[0].candidate.host}:${alive[0].candidate.port}\n")
-                            append("نوع: ${alive[0].candidate.kind} | زمان پاسخ: ${alive[0].latencyMs} ms\n\n")
+                            append("بهترین گزینه: ${sorted[0].candidate.host}:${sorted[0].candidate.port}\n")
+                            append("نوع: ${sorted[0].candidate.kind} | زمان پاسخ: ${sorted[0].latencyMs} ms\n\n")
                             append("سه گزینه برتر:\n")
-                            alive.take(3).forEachIndexed { i, p ->
-                                append("${i + 1}) ${p.candidate.host}:${p.candidate.port} — ${p.latencyMs} ms\n")
+                            sorted.take(3).forEachIndexed { index, item ->
+                                append("${index + 1}) ${item.candidate.host}:${item.candidate.port} — ${item.candidate.kind} — ${item.latencyMs} ms\n")
                             }
                             append("\nتست موفق، امنیت یا ناشناس‌بودن پراکسی را تضمین نمی‌کند.")
                         }
@@ -94,59 +152,130 @@ class MainActivity : Activity() {
                 }
             } catch (e: Exception) {
                 runOnUiThread {
-                    scan.isEnabled = true
-                    status.text = "خطا: ${e.message ?: "دریافت فهرست ناموفق بود"}"
+                    scanButton.isEnabled = true
+                    status.text = "خطا در دریافت فهرست: ${e.message ?: e.javaClass.simpleName}"
+                    output.text = "اتصال اینترنت را بررسی کنید و دوباره تلاش کنید."
                 }
             }
         }
     }
 
     private fun fetchCandidates(): List<Candidate> {
-        val client = OkHttpClient.Builder().connectTimeout(12, TimeUnit.SECONDS)
-            .readTimeout(20, TimeUnit.SECONDS).build()
-        val request = Request.Builder().url("https://www.freeproxy.world/?type=all")
-            .header("User-Agent", "Mozilla/5.0 (Android) ProxyFinder/1.0").build()
-        client.newCall(request).execute().use { response ->
-            if (!response.isSuccessful) error("HTTP ${response.code}")
-            val doc = Jsoup.parse(response.body?.string() ?: error("صفحه خالی است"))
-            val result = mutableListOf<Candidate>()
-            val ipRe = Regex("""(?:[0-9]{1,3}\.){3}[0-9]{1,3}""")
-            for (row in doc.select("tr")) {
-                val cells = row.select("td")
-                if (cells.size < 6) continue
-                val ip = cells[0].text().trim()
-                if (!ipRe.matches(ip)) continue
-                val port = cells[1].text().trim().toIntOrNull()
-                    ?.takeIf { it in 1..65535 } ?: continue
-                val protocols = cells[5].text().lowercase()
-                if ("http" in protocols) result.add(Candidate(ip, port, "HTTP"))
-                if ("socks5" in protocols) result.add(Candidate(ip, port, "SOCKS5"))
+        val client = OkHttpClient.Builder()
+            .connectTimeout(12, TimeUnit.SECONDS)
+            .readTimeout(20, TimeUnit.SECONDS)
+            .callTimeout(25, TimeUnit.SECONDS)
+            .retryOnConnectionFailure(true)
+            .build()
+
+        val pages = listOf(
+            "https://www.freeproxy.world/",
+            "https://www.freeproxy.world/?type=http",
+            "https://www.freeproxy.world/?type=https"
+        )
+        val found = linkedSetOf<Candidate>()
+
+        for (pageUrl in pages) {
+            val request = Request.Builder()
+                .url(pageUrl)
+                .header("User-Agent", "Mozilla/5.0 (Linux; Android 10) AppleWebKit/537.36 Chrome/120.0 Mobile Safari/537.36")
+                .header("Accept", "text/html,application/xhtml+xml")
+                .build()
+
+            client.newCall(request).execute().use { response ->
+                if (!response.isSuccessful) {
+                    throw IllegalStateException("سایت فهرست را با کد HTTP ${response.code} برگرداند")
+                }
+                val html = response.body?.string().orEmpty()
+                if (html.isBlank()) throw IllegalStateException("پاسخ سایت خالی بود")
+
+                val document = Jsoup.parse(html, pageUrl)
+                val tables = document.select("table")
+                for (table in tables) {
+                    val rows = table.select("tr")
+                    if (rows.size < 2) continue
+
+                    val headerRow = rows.firstOrNull { row ->
+                        val labels = row.select("th,td").map { normalize(it.text()) }
+                        labels.any { it.contains("ip address") || it == "ip" } &&
+                            labels.any { it == "port" } &&
+                            labels.any { it == "type" || it.contains("proxy type") }
+                    } ?: continue
+
+                    val headers = headerRow.select("th,td").map { normalize(it.text()) }
+                    val ipIndex = headers.indexOfFirst { it.contains("ip address") || it == "ip" }
+                    val portIndex = headers.indexOfFirst { it == "port" }
+                    val typeIndex = headers.indexOfFirst { it == "type" || it.contains("proxy type") }
+                    if (ipIndex < 0 || portIndex < 0 || typeIndex < 0) continue
+
+                    val headerPosition = rows.indexOf(headerRow)
+                    for (row in rows.drop(headerPosition + 1)) {
+                        val cells = row.select("td")
+                        if (cells.size <= maxOf(ipIndex, portIndex, typeIndex)) continue
+                        val host = cells[ipIndex].text().trim()
+                        if (!isValidIpv4(host)) continue
+                        val port = cells[portIndex].text().trim().toIntOrNull()
+                            ?.takeIf { it in 1..65535 } ?: continue
+                        val protocols = normalize(cells[typeIndex].text())
+                            .split(Regex("[^a-z0-9]+"))
+                            .filter { it.isNotBlank() }
+                            .toSet()
+
+                        if ("http" in protocols) found.add(Candidate(host, port, "HTTP"))
+                        if ("socks5" in protocols) found.add(Candidate(host, port, "SOCKS5"))
+                    }
+                }
             }
-            return result
+        }
+        return found.toList()
+    }
+
+    private fun normalize(value: String): String =
+        value.trim().lowercase(Locale.US).replace(Regex("\\s+"), " ")
+
+    private fun isValidIpv4(value: String): Boolean {
+        val parts = value.split(".")
+        return parts.size == 4 && parts.all { part ->
+            part.isNotEmpty() && part.all(Char::isDigit) &&
+                part.toIntOrNull()?.let { it in 0..255 } == true
         }
     }
 
-    private fun testProxy(c: Candidate): WorkingProxy? {
-        val type = if (c.kind == "SOCKS5") Proxy.Type.SOCKS else Proxy.Type.HTTP
-        val proxy = Proxy(type, InetSocketAddress(c.host, c.port))
-        val client = OkHttpClient.Builder().proxy(proxy)
-            .connectTimeout(4, TimeUnit.SECONDS).readTimeout(4, TimeUnit.SECONDS)
-            .callTimeout(7, TimeUnit.SECONDS).build()
-        val urls = if (c.kind == "SOCKS5")
+    private fun testProxy(candidate: Candidate): WorkingProxy? {
+        val proxyType = if (candidate.kind == "SOCKS5") Proxy.Type.SOCKS else Proxy.Type.HTTP
+        val proxy = Proxy(proxyType, InetSocketAddress(candidate.host, candidate.port))
+        val client = OkHttpClient.Builder()
+            .proxy(proxy)
+            .connectTimeout(3, TimeUnit.SECONDS)
+            .readTimeout(3, TimeUnit.SECONDS)
+            .callTimeout(6, TimeUnit.SECONDS)
+            .retryOnConnectionFailure(false)
+            .build()
+
+        val urls = if (candidate.kind == "SOCKS5") {
             listOf("https://api.ipify.org/", "http://api.ipify.org/")
-        else
+        } else {
             listOf("http://api.ipify.org/", "https://api.ipify.org/")
+        }
+
         for (url in urls) {
             try {
-                val start = System.nanoTime()
-                client.newCall(Request.Builder().url(url).build()).execute().use { response ->
+                val started = System.nanoTime()
+                client.newCall(Request.Builder()
+                    .url(url)
+                    .header("User-Agent", "ProxyFinder/1.1")
+                    .build()
+                ).execute().use { response ->
                     val body = response.body?.string()?.trim().orEmpty()
-                    if (response.isSuccessful &&
-                        Regex("""(?:[0-9]{1,3}\.){3}[0-9]{1,3}""").matches(body)) {
-                        return WorkingProxy(c, ((System.nanoTime() - start) / 1_000_000).coerceAtLeast(1))
+                    if (response.isSuccessful && isValidIpv4(body)) {
+                        val elapsed = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started)
+                            .coerceAtLeast(1)
+                        return WorkingProxy(candidate, elapsed)
                     }
                 }
-            } catch (_: Exception) { }
+            } catch (_: Exception) {
+                // Try the next test URL.
+            }
         }
         return null
     }
@@ -154,7 +283,7 @@ class MainActivity : Activity() {
     private fun copyBest() {
         val item = best
         if (item == null) {
-            status.text = "ابتدا پراکسی‌ها را آزمایش کنید."
+            status.text = "ابتدا اسکن را کامل کنید تا پراکسی سالمی انتخاب شود."
             return
         }
         val value = "${item.candidate.host}:${item.candidate.port}"
@@ -164,7 +293,8 @@ class MainActivity : Activity() {
     }
 
     override fun onDestroy() {
-        pool.shutdownNow()
+        scanExecutor.shutdownNow()
+        testExecutor.shutdownNow()
         super.onDestroy()
     }
 }
