@@ -60,7 +60,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         backend = GoBackend(applicationContext)
-        configText = prefs.getString("wg_config", "").orEmpty()
+        configText = loadConfig()
 
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -115,7 +115,7 @@ class MainActivity : ComponentActivity() {
             if (configText.isBlank()) {
                 status.text = "ابتدا فایل یا متن کانفیگ WireGuard را وارد کن"
             } else {
-                prefs.edit().putString("wg_config", configText).apply()
+                saveConfig(configText)
                 val intent = VpnService.prepare(this)
                 if (intent != null) vpnPermission.launch(intent) else connectTunnel()
             }
