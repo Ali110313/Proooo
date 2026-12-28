@@ -110,7 +110,7 @@ class MainActivity : Activity() {
             if (!response.isSuccessful) error("HTTP ${response.code}")
             val doc = Jsoup.parse(response.body?.string() ?: error("صفحه خالی است"))
             val result = mutableListOf<Candidate>()
-            val ipRe = Regex("""(?:[0-9]{1,3}\\.){3}[0-9]{1,3}""")
+            val ipRe = Regex("""(?:[0-9]{1,3}\.){3}[0-9]{1,3}""")
             for (row in doc.select("tr")) {
                 val cells = row.select("td")
                 if (cells.size < 6) continue
