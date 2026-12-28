@@ -87,7 +87,7 @@ class MainActivity : Activity() {
             try {
                 val candidates = fetchCandidates()
                     .distinctBy { "${it.host}:${it.port}:${it.kind}" }
-                    .take(180)
+                    .take(500)
 
                 if (candidates.isEmpty()) {
                     runOnUiThread {
@@ -110,7 +110,7 @@ class MainActivity : Activity() {
 
                 val working = mutableListOf<WorkingProxy>()
                 var completed = 0
-                val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(100)
+                val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(180)
 
                 while (completed < candidates.size) {
                     val remaining = deadline - System.nanoTime()
@@ -184,6 +184,41 @@ class MainActivity : Activity() {
             "https://www.freeproxy.world/?type=https"
         )
         val found = linkedSetOf<Candidate>()
+
+        // Several independently maintained feeds; these publish proxies that
+        // their own checkers recently verified. The app still re-tests every
+        // candidate from the user's Android device before showing it as alive.
+        val textFeeds = listOf(
+            "https://raw.githubusercontent.com/monosans/proxy-list/main/proxies/all.txt",
+            "https://raw.githubusercontent.com/iplocate/free-proxy-list/main/all-proxies.txt",
+            "https://raw.githubusercontent.com/proxmint/free-proxy-list/main/proxies/all.txt"
+        )
+        for (feedUrl in textFeeds) {
+            try {
+                val request = Request.Builder()
+                    .url(feedUrl)
+                    .header("User-Agent", "ProxyFinder/1.2")
+                    .build()
+                client.newCall(request).execute().use { response ->
+                    if (response.isSuccessful) {
+                        response.body?.string().orEmpty().lineSequence().forEach { rawLine ->
+                            val line = rawLine.trim().substringBefore("#")
+                            val match = Regex("^(https?|socks5)://([0-9.]+):(\\\\d+)$",
+                                RegexOption.IGNORE_CASE).matchEntire(line) ?: return@forEach
+                            val scheme = match.groupValues[1].lowercase(Locale.US)
+                            val host = match.groupValues[2]
+                            if (!isValidIpv4(host)) return@forEach
+                            val port = match.groupValues[3].toIntOrNull()
+                                ?.takeIf { it in 1..65535 } ?: return@forEach
+                            val kind = if (scheme == "socks5") "SOCKS5" else "HTTP"
+                            found.add(Candidate(host, port, kind))
+                        }
+                    }
+                }
+            } catch (_: Exception) {
+                // A failed feed must not prevent the remaining sources from loading.
+            }
+        }
 
         for (pageUrl in pages) {
             val request = Request.Builder()
