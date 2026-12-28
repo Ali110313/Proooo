@@ -85,9 +85,13 @@ class MainActivity : Activity() {
 
         scanExecutor.execute {
             try {
-                val candidates = fetchCandidates()
+                // Try previously working endpoints first. This is useful when public
+                // proxy-list websites become temporarily unreachable.
+                val cached = loadCachedCandidates()
+                val fresh = try { fetchCandidates() } catch (_: Exception) { emptyList() }
+                val candidates = (cached + fresh)
                     .distinctBy { "${it.host}:${it.port}:${it.kind}" }
-                    .take(500)
+                    .take(700)
 
                 if (candidates.isEmpty()) {
                     runOnUiThread {
@@ -132,13 +136,15 @@ class MainActivity : Activity() {
                 }
 
                 val sorted = working.sortedBy { it.latencyMs }
+                if (sorted.isNotEmpty()) saveCachedCandidates(sorted)
                 runOnUiThread {
                     scanButton.isEnabled = true
                     if (sorted.isEmpty()) {
                         status.text = "از $completed مورد آزمایش‌شده، هیچ‌کدام پاسخ ندادند."
                         output.text = buildString {
-                            append("تعداد دریافت‌شده: ${candidates.size}\\n")
+                            append("تعداد دریافت‌شده/ذخیره‌شده: ${candidates.size}\\n")
                             append("تعداد واقعاً آزمایش‌شده: $completed\\n")
+                            if (cached.isNotEmpty()) append("تعداد پراکسی‌های ذخیره‌شده قبلی: ${cached.size}\\n")
                             if (completed < candidates.size) append("مهلت تست تمام شد؛ همه موارد آزمایش نشدند.\\n")
                             append("پراکسی‌های رایگان ممکن است خاموش باشند یا شبکه شما اتصال آن‌ها را مسدود کند.")
                         }
@@ -164,6 +170,31 @@ class MainActivity : Activity() {
                 }
             }
         }
+    }
+
+    private fun loadCachedCandidates(): List<Candidate> {
+        val raw = getSharedPreferences("proxy_cache", MODE_PRIVATE)
+            .getString("working", "").orEmpty()
+        if (raw.isBlank()) return emptyList()
+        return raw.lineSequence().mapNotNull { line ->
+            val parts = line.split("|")
+            if (parts.size != 3) return@mapNotNull null
+            val host = parts[0]
+            val port = parts[1].toIntOrNull()?.takeIf { it in 1..65535 } ?: return@mapNotNull null
+            val kind = parts[2]
+            if (!isValidIpv4(host) || kind !in setOf("HTTP", "SOCKS5")) return@mapNotNull null
+            Candidate(host, port, kind)
+        }.toList()
+    }
+
+    private fun saveCachedCandidates(items: List<WorkingProxy>) {
+        // Store only endpoints that passed an HTTPS request from this device.
+        val value = items.take(100).joinToString("\\n") {
+            "${it.candidate.host}|${it.candidate.port}|${it.candidate.kind}"
+        }
+        getSharedPreferences("proxy_cache", MODE_PRIVATE).edit()
+            .putString("working", value)
+            .apply()
     }
 
     private fun fetchCandidates(): List<Candidate> {
