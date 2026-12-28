@@ -1,6 +1,9 @@
 package com.freedom.vpn
 
 import android.content.Intent
+import android.security.keystore.KeyGenParameterSpec
+import android.security.keystore.KeyProperties
+import android.util.Base64
 import android.net.VpnService
 import android.os.Bundle
 import android.widget.Button
@@ -14,6 +17,11 @@ import com.wireguard.android.backend.GoBackend
 import com.wireguard.android.backend.Tunnel
 import com.wireguard.config.Config
 import java.io.ByteArrayInputStream
+import java.security.KeyStore
+import javax.crypto.Cipher
+import javax.crypto.KeyGenerator
+import javax.crypto.SecretKey
+import javax.crypto.spec.GCMParameterSpec
 import java.util.concurrent.Executors
 
 class MainActivity : ComponentActivity() {
@@ -41,7 +49,7 @@ class MainActivity : ComponentActivity() {
                 val text = contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }.orEmpty()
                 editor.setText(text)
                 configText = text
-                prefs.edit().putString("wg_config", text).apply()
+                saveConfig(text)
                 status.text = "کانفیگ وارد شد؛ برای اتصال آماده است"
             } catch (e: Exception) {
                 status.text = "خطا در خواندن فایل: ${e.message}"
@@ -98,7 +106,7 @@ class MainActivity : ComponentActivity() {
             configText = editor.text.toString()
             if (configText.isBlank()) status.text = "ابتدا کانفیگ را وارد کن"
             else {
-                prefs.edit().putString("wg_config", configText).apply()
+                saveConfig(configText)
                 status.text = "کانفیگ در حافظه خصوصی برنامه ذخیره شد"
             }
         }
@@ -115,6 +123,35 @@ class MainActivity : ComponentActivity() {
         action("قطع اتصال") { disconnectTunnel() }
         root.addView(label("برای اتصال واقعی، کانفیگ معتبر سرور WireGuard لازم است. این برنامه سرور رایگان یا اشتراک آماده ندارد.", 12f))
         setContentView(root)
+    }
+
+    private fun secretKey(): SecretKey {
+        val store = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+        val existing = store.getKey("freedom_config_key", null) as? SecretKey
+        if (existing != null) return existing
+        val generator = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore")
+        generator.init(KeyGenParameterSpec.Builder("freedom_config_key", KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT).setBlockModes(KeyProperties.BLOCK_MODE_GCM).setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE).setRandomizedEncryptionRequired(true).build())
+        return generator.generateKey()
+    }
+
+    private fun saveConfig(value: String) {
+        try {
+            val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+            cipher.init(Cipher.ENCRYPT_MODE, secretKey())
+            val packed = cipher.iv + cipher.doFinal(value.toByteArray(Charsets.UTF_8))
+            prefs.edit().putString("wg_config_enc", Base64.encodeToString(packed, Base64.NO_WRAP)).remove("wg_config").apply()
+        } catch (e: Exception) { status.text = "ذخیره امن کانفیگ ناموفق بود: ${e.message}" }
+    }
+
+    private fun loadConfig(): String {
+        return try {
+            val packedText = prefs.getString("wg_config_enc", null) ?: return ""
+            val packed = Base64.decode(packedText, Base64.NO_WRAP)
+            if (packed.size < 13) return ""
+            val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+            cipher.init(Cipher.DECRYPT_MODE, secretKey(), GCMParameterSpec(128, packed.copyOfRange(0, 12)))
+            String(cipher.doFinal(packed.copyOfRange(12, packed.size)), Charsets.UTF_8)
+        } catch (_: Exception) { "" }
     }
 
     private fun connectTunnel() {
