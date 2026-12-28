@@ -1,0 +1,149 @@
+package com.freedom.vpn
+
+import android.content.Intent
+import android.net.VpnService
+import android.os.Bundle
+import android.widget.Button
+import android.widget.EditText
+import android.widget.LinearLayout
+import android.widget.TextView
+import android.widget.Toast
+import androidx.activity.ComponentActivity
+import androidx.activity.result.contract.ActivityResultContracts
+import com.wireguard.android.backend.GoBackend
+import com.wireguard.android.backend.Tunnel
+import com.wireguard.config.Config
+import java.io.ByteArrayInputStream
+import java.util.concurrent.Executors
+
+class MainActivity : ComponentActivity() {
+    private lateinit var editor: EditText
+    private lateinit var status: TextView
+    private lateinit var backend: GoBackend
+    private val worker = Executors.newSingleThreadExecutor()
+    private val prefs by lazy { getSharedPreferences("freedom_vpn", MODE_PRIVATE) }
+    private var configText = ""
+    private val tunnel = object : Tunnel {
+        override fun getName(): String = "Freedom"
+        override fun onStateChange(newState: Tunnel.State) {
+            runOnUiThread { status.text = if (newState == Tunnel.State.UP) "وضعیت: متصل" else "وضعیت: قطع" }
+        }
+    }
+
+    private val vpnPermission = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+        if (result.resultCode == RESULT_OK) connectTunnel()
+        else status.text = "مجوز VPN داده نشد"
+    }
+
+    private val filePicker = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) {
+            try {
+                val text = contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }.orEmpty()
+                editor.setText(text)
+                configText = text
+                prefs.edit().putString("wg_config", text).apply()
+                status.text = "کانفیگ وارد شد؛ برای اتصال آماده است"
+            } catch (e: Exception) {
+                status.text = "خطا در خواندن فایل: ${e.message}"
+            }
+        }
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        backend = GoBackend(applicationContext)
+        configText = prefs.getString("wg_config", "").orEmpty()
+
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(28, 36, 28, 24)
+            setBackgroundColor(0xFF101827.toInt())
+        }
+        fun label(value: String, size: Float = 16f) = TextView(this).apply {
+            text = value
+            textSize = size
+            setTextColor(0xFFF3F6FC.toInt())
+            setPadding(0, 10, 0, 10)
+        }
+        val heading = label("FREEDOM VPN", 26f)
+        root.addView(heading)
+        root.addView(label("اتصال امن با WireGuard", 16f))
+        status = label("وضعیت: آماده", 15f)
+        root.addView(status)
+
+        editor = EditText(this).apply {
+            hint = "متن کانفیگ WireGuard را اینجا وارد کن"
+            setTextColor(0xFFFFFFFF.toInt())
+            setHintTextColor(0xFF9AA8BC.toInt())
+            setBackgroundColor(0xFF243247.toInt())
+            minLines = 9
+            maxLines = 14
+            gravity = android.view.Gravity.TOP
+            setPadding(14, 14, 14, 14)
+            setText(configText)
+        }
+        root.addView(editor, LinearLayout.LayoutParams(-1, 0, 1f))
+
+        fun action(title: String, run: () -> Unit) {
+            val button = Button(this).apply {
+                text = title
+                setOnClickListener { run() }
+            }
+            root.addView(button, LinearLayout.LayoutParams(-1, -2))
+        }
+        action("وارد کردن فایل کانفیگ (.conf)") {
+            filePicker.launch(arrayOf("text/*", "application/octet-stream"))
+        }
+        action("ذخیره کانفیگ") {
+            configText = editor.text.toString()
+            if (configText.isBlank()) status.text = "ابتدا کانفیگ را وارد کن"
+            else {
+                prefs.edit().putString("wg_config", configText).apply()
+                status.text = "کانفیگ در حافظه خصوصی برنامه ذخیره شد"
+            }
+        }
+        action("اتصال") {
+            configText = editor.text.toString()
+            if (configText.isBlank()) {
+                status.text = "ابتدا فایل یا متن کانفیگ WireGuard را وارد کن"
+            } else {
+                prefs.edit().putString("wg_config", configText).apply()
+                val intent = VpnService.prepare(this)
+                if (intent != null) vpnPermission.launch(intent) else connectTunnel()
+            }
+        }
+        action("قطع اتصال") { disconnectTunnel() }
+        root.addView(label("برای اتصال واقعی، کانفیگ معتبر سرور WireGuard لازم است. این برنامه سرور رایگان یا اشتراک آماده ندارد.", 12f))
+        setContentView(root)
+    }
+
+    private fun connectTunnel() {
+        status.text = "در حال برقراری اتصال..."
+        worker.execute {
+            try {
+                val config = Config.parse(ByteArrayInputStream(configText.toByteArray(Charsets.UTF_8)))
+                backend.setState(tunnel, Tunnel.State.UP, config)
+                runOnUiThread { status.text = "درخواست اتصال ارسال شد؛ در حال بررسی تونل" }
+            } catch (e: Exception) {
+                runOnUiThread { status.text = "اتصال ناموفق: ${e.message}" }
+            }
+        }
+    }
+
+    private fun disconnectTunnel() {
+        status.text = "در حال قطع اتصال..."
+        worker.execute {
+            try {
+                backend.setState(tunnel, Tunnel.State.DOWN, null)
+                runOnUiThread { status.text = "وضعیت: قطع" }
+            } catch (e: Exception) {
+                runOnUiThread { status.text = "خطا در قطع اتصال: ${e.message}" }
+            }
+        }
+    }
+
+    override fun onDestroy() {
+        worker.shutdown()
+        super.onDestroy()
+    }
+}
