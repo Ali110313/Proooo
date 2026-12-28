@@ -28,7 +28,7 @@ private data class WorkingProxy(val candidate: Candidate, val latencyMs: Long)
 
 class MainActivity : Activity() {
     private val scanExecutor = Executors.newSingleThreadExecutor()
-    private val testExecutor = Executors.newFixedThreadPool(20)
+    private val testExecutor = Executors.newFixedThreadPool(30)
     private lateinit var status: TextView
     private lateinit var output: TextView
     private lateinit var scanButton: Button
@@ -110,7 +110,7 @@ class MainActivity : Activity() {
 
                 val working = mutableListOf<WorkingProxy>()
                 var completed = 0
-                val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(50)
+                val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(100)
 
                 while (completed < candidates.size) {
                     val remaining = deadline - System.nanoTime()
@@ -135,8 +135,13 @@ class MainActivity : Activity() {
                 runOnUiThread {
                     scanButton.isEnabled = true
                     if (sorted.isEmpty()) {
-                        status.text = "از ${candidates.size} مورد، هیچ‌کدام در تست پاسخ ندادند."
-                        output.text = "این نتیجه لزوماً به معنی خرابی دریافت فهرست نیست؛ پراکسی‌های رایگان ممکن است خاموش باشند یا اتصال آن‌ها از شبکه شما مسدود باشد."
+                        status.text = "از $completed مورد آزمایش‌شده، هیچ‌کدام پاسخ ندادند."
+                        output.text = buildString {
+                            append("تعداد دریافت‌شده: ${candidates.size}\\n")
+                            append("تعداد واقعاً آزمایش‌شده: $completed\\n")
+                            if (completed < candidates.size) append("مهلت تست تمام شد؛ همه موارد آزمایش نشدند.\\n")
+                            append("پراکسی‌های رایگان ممکن است خاموش باشند یا شبکه شما اتصال آن‌ها را مسدود کند.")
+                        }
                     } else {
                         best = sorted.first()
                         status.text = "${sorted.size} پراکسی اتصال موفق داشتند."
@@ -250,21 +255,30 @@ class MainActivity : Activity() {
         }
     }
 
+    private fun isValidIpAddress(value: String): Boolean {
+        val ip = value.trim()
+        if (isValidIpv4(ip)) return true
+        // Accept IPv6 literals returned by IP-check services as well.
+        return ip.contains(':') &&
+            ip.matches(Regex("[0-9a-fA-F:]+")) &&
+            ip.count { it == ':' } >= 2
+    }
+
     private fun testProxy(candidate: Candidate): WorkingProxy? {
         val proxyType = if (candidate.kind == "SOCKS5") Proxy.Type.SOCKS else Proxy.Type.HTTP
         val proxy = Proxy(proxyType, InetSocketAddress(candidate.host, candidate.port))
         val client = OkHttpClient.Builder()
             .proxy(proxy)
-            .connectTimeout(3, TimeUnit.SECONDS)
-            .readTimeout(3, TimeUnit.SECONDS)
-            .callTimeout(6, TimeUnit.SECONDS)
+            .connectTimeout(2500, TimeUnit.MILLISECONDS)
+            .readTimeout(2500, TimeUnit.MILLISECONDS)
+            .callTimeout(5, TimeUnit.SECONDS)
             .retryOnConnectionFailure(false)
             .build()
 
         val urls = if (candidate.kind == "SOCKS5") {
-            listOf("https://api.ipify.org/", "http://api.ipify.org/")
+            listOf("https://api.ipify.org/", "https://checkip.amazonaws.com/", "https://icanhazip.com/")
         } else {
-            listOf("http://api.ipify.org/", "https://api.ipify.org/")
+            listOf("https://api.ipify.org/", "https://checkip.amazonaws.com/", "https://icanhazip.com/")
         }
 
         for (url in urls) {
@@ -276,7 +290,7 @@ class MainActivity : Activity() {
                     .build()
                 ).execute().use { response ->
                     val body = response.body?.string()?.trim().orEmpty()
-                    if (response.isSuccessful && isValidIpv4(body)) {
+                    if (response.isSuccessful && isValidIpAddress(body)) {
                         val elapsed = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started)
                             .coerceAtLeast(1)
                         return WorkingProxy(candidate, elapsed)
