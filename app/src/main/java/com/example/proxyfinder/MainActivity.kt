@@ -104,26 +104,23 @@ class MainActivity : Activity() {
     private fun fetchCandidates(): List<Candidate> {
         val client = OkHttpClient.Builder().connectTimeout(12, TimeUnit.SECONDS)
             .readTimeout(20, TimeUnit.SECONDS).build()
-        val request = Request.Builder().url("https://www.freeproxy.world/")
+        val request = Request.Builder().url("https://www.freeproxy.world/?type=all")
             .header("User-Agent", "Mozilla/5.0 (Android) ProxyFinder/1.0").build()
         client.newCall(request).execute().use { response ->
             if (!response.isSuccessful) error("HTTP ${response.code}")
             val doc = Jsoup.parse(response.body?.string() ?: error("صفحه خالی است"))
             val result = mutableListOf<Candidate>()
-            val ipRe = Regex("""(?<![0-9.])((?:[0-9]{1,3}\.){3}[0-9]{1,3})(?![0-9.])""")
+            val ipRe = Regex("""(?:[0-9]{1,3}\\.){3}[0-9]{1,3}""")
             for (row in doc.select("tr")) {
-                val text = row.text()
-                val ip = ipRe.find(text)?.groupValues?.get(1) ?: continue
-                val port = row.select("td").asSequence()
-                    .flatMap { Regex("""\b([1-9][0-9]{1,4})\b""").findAll(it.text()).map { m -> m.groupValues[1].toIntOrNull() } }
-                    .firstOrNull { it != null && it in 1..65535 } ?: continue
-                val lower = text.lowercase()
-                val kind = when {
-                    "socks5" in lower -> "SOCKS5"
-                    "socks4" in lower -> "SOCKS4"
-                    else -> "HTTP"
-                }
-                if (kind != "SOCKS4") result.add(Candidate(ip, port, kind))
+                val cells = row.select("td")
+                if (cells.size < 6) continue
+                val ip = cells[0].text().trim()
+                if (!ipRe.matches(ip)) continue
+                val port = cells[1].text().trim().toIntOrNull()
+                    ?.takeIf { it in 1..65535 } ?: continue
+                val protocols = cells[5].text().lowercase()
+                if ("http" in protocols) result.add(Candidate(ip, port, "HTTP"))
+                if ("socks5" in protocols) result.add(Candidate(ip, port, "SOCKS5"))
             }
             return result
         }
