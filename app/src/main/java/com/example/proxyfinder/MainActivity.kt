@@ -202,7 +202,12 @@ class MainActivity : Activity() {
                 client.newCall(request).execute().use { response ->
                     if (response.isSuccessful) {
                         response.body?.string().orEmpty().lineSequence().forEach { rawLine ->
-                            val line = rawLine.trim().substringBefore("#")
+                            val raw = rawLine.trim().substringBefore("#")
+                            if (raw.isBlank()) return@forEach
+                            val line = if (raw.contains("://")) raw else {
+                                val scheme = if (feedUrl.endsWith("/socks5.txt")) "socks5" else "http"
+                                "$scheme://$raw"
+                            }
                             val match = Regex("^(https?|socks5)://([0-9.]+):(\\d+)$",
                                 RegexOption.IGNORE_CASE).matchEntire(line) ?: return@forEach
                             val scheme = match.groupValues[1].lowercase(Locale.US)
