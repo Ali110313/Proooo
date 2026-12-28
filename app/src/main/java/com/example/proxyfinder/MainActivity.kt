@@ -87,7 +87,7 @@ class MainActivity : Activity() {
             try {
                 val candidates = fetchCandidates()
                     .distinctBy { "${it.host}:${it.port}:${it.kind}" }
-                    .take(100)
+                    .take(180)
 
                 if (candidates.isEmpty()) {
                     runOnUiThread {
@@ -110,7 +110,7 @@ class MainActivity : Activity() {
 
                 val working = mutableListOf<WorkingProxy>()
                 var completed = 0
-                val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(35)
+                val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(50)
 
                 while (completed < candidates.size) {
                     val remaining = deadline - System.nanoTime()
@@ -169,9 +169,13 @@ class MainActivity : Activity() {
             .retryOnConnectionFailure(true)
             .build()
 
-        val pages = listOf(
-            "https://www.freeproxy.world/",
-            "https://www.freeproxy.world/?type=http",
+        // Read several real pagination pages; the first page alone is often
+        // dominated by stale/filtered entries and may not contain SOCKS5 rows.
+        val pages = (1..5).map { page ->
+            if (page == 1) "https://www.freeproxy.world/"
+            else "https://www.freeproxy.world/?page=$page"
+        } + listOf(
+            "https://www.freeproxy.world/?type=socks5",
             "https://www.freeproxy.world/?type=https"
         )
         val found = linkedSetOf<Candidate>()
@@ -222,7 +226,11 @@ class MainActivity : Activity() {
                             .filter { it.isNotBlank() }
                             .toSet()
 
-                        if ("http" in protocols) found.add(Candidate(host, port, "HTTP"))
+                        // The site labels HTTPS-capable HTTP CONNECT proxies as "https".
+                        // OkHttp represents both HTTP and HTTPS proxy endpoints as Type.HTTP.
+                        if ("http" in protocols || "https" in protocols) {
+                            found.add(Candidate(host, port, "HTTP"))
+                        }
                         if ("socks5" in protocols) found.add(Candidate(host, port, "SOCKS5"))
                     }
                 }
