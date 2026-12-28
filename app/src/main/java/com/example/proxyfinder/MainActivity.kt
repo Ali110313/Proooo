@@ -17,6 +17,7 @@ import org.jsoup.Jsoup
 import java.net.InetSocketAddress
 import java.net.Proxy
 import java.util.Locale
+import java.util.concurrent.Callable
 import java.util.concurrent.CompletionService
 import java.util.concurrent.ExecutorCompletionService
 import java.util.concurrent.Executors
@@ -104,7 +105,7 @@ class MainActivity : Activity() {
                 val completion: CompletionService<WorkingProxy?> =
                     ExecutorCompletionService(testExecutor)
                 candidates.forEach { candidate ->
-                    completion.submit<WorkingProxy?> { testProxy(candidate) }
+                    completion.submit(Callable { testProxy(candidate) })
                 }
 
                 val working = mutableListOf<WorkingProxy>()
