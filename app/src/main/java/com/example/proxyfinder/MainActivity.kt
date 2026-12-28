@@ -129,21 +129,30 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun testProxy(c: Candidate): WorkingProxy? = try {
+    private fun testProxy(c: Candidate): WorkingProxy? {
         val type = if (c.kind == "SOCKS5") Proxy.Type.SOCKS else Proxy.Type.HTTP
         val proxy = Proxy(type, InetSocketAddress(c.host, c.port))
         val client = OkHttpClient.Builder().proxy(proxy)
             .connectTimeout(4, TimeUnit.SECONDS).readTimeout(4, TimeUnit.SECONDS)
             .callTimeout(7, TimeUnit.SECONDS).build()
-        val request = Request.Builder().url("https://api.ipify.org/").build()
-        val start = System.nanoTime()
-        client.newCall(request).execute().use { response ->
-            if (!response.isSuccessful) return null
-            val body = response.body?.string()?.trim().orEmpty()
-            if (!Regex("""(?:[0-9]{1,3}\.){3}[0-9]{1,3}""").matches(body)) return null
+        val urls = if (c.kind == "SOCKS5")
+            listOf("https://api.ipify.org/", "http://api.ipify.org/")
+        else
+            listOf("http://api.ipify.org/", "https://api.ipify.org/")
+        for (url in urls) {
+            try {
+                val start = System.nanoTime()
+                client.newCall(Request.Builder().url(url).build()).execute().use { response ->
+                    val body = response.body?.string()?.trim().orEmpty()
+                    if (response.isSuccessful &&
+                        Regex("""(?:[0-9]{1,3}\\.){3}[0-9]{1,3}""").matches(body)) {
+                        return WorkingProxy(c, ((System.nanoTime() - start) / 1_000_000).coerceAtLeast(1))
+                    }
+                }
+            } catch (_: Exception) { }
         }
-        WorkingProxy(c, ((System.nanoTime() - start) / 1_000_000).coerceAtLeast(1))
-    } catch (_: Exception) { null }
+        return null
+    }
 
     private fun copyBest() {
         val item = best
