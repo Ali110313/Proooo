@@ -28,11 +28,12 @@ private data class WorkingProxy(val candidate: Candidate, val latencyMs: Long)
 
 class MainActivity : Activity() {
     private val scanExecutor = Executors.newSingleThreadExecutor()
-    private val testExecutor = Executors.newFixedThreadPool(30)
+    private val testExecutor = Executors.newFixedThreadPool(40)
     private lateinit var status: TextView
     private lateinit var output: TextView
     private lateinit var scanButton: Button
     private var best: WorkingProxy? = null
+    private var workingItems: List<WorkingProxy> = emptyList()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -62,8 +63,31 @@ class MainActivity : Activity() {
         content.addView(status)
         content.addView(output)
         content.addView(Button(this).apply {
-            text = "کپی Host:Port"
+            text = "کپی بهترین پراکسی"
             setOnClickListener { copyBest() }
+        })
+        content.addView(TextView(this).apply {
+            text = "کپی گروهی پراکسی‌های سالم (از سریع‌ترین به کندترین):"
+            textSize = 14f
+        })
+        content.addView(LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            addView(Button(this@MainActivity).apply {
+                text = "۵ تا"
+                setOnClickListener { copyTop(5) }
+            }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+            addView(Button(this@MainActivity).apply {
+                text = "۱۰ تا"
+                setOnClickListener { copyTop(10) }
+            }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+            addView(Button(this@MainActivity).apply {
+                text = "۲۰ تا"
+                setOnClickListener { copyTop(20) }
+            }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        })
+        content.addView(Button(this).apply {
+            text = "کپی همه پراکسی‌های سالم"
+            setOnClickListener { copyTop(Int.MAX_VALUE) }
         })
         content.addView(TextView(this).apply {
             text = "این برنامه تنظیمات Psiphon را خودکار تغییر نمی‌دهد. پراکسی‌های عمومی ممکن است ناامن یا ناپایدار باشند؛ برای حساب‌ها و اطلاعات حساس استفاده نکنید."
@@ -82,6 +106,7 @@ class MainActivity : Activity() {
         status.text = "در حال دریافت فهرست پراکسی‌ها..."
         output.text = ""
         best = null
+        workingItems = emptyList()
 
         scanExecutor.execute {
             try {
@@ -150,6 +175,7 @@ class MainActivity : Activity() {
                         }
                     } else {
                         best = sorted.first()
+                        workingItems = sorted
                         status.text = "${sorted.size} پراکسی اتصال موفق داشتند."
                         output.text = buildString {
                             append("بهترین گزینه: ${sorted[0].candidate.host}:${sorted[0].candidate.port}\n")
@@ -384,6 +410,20 @@ class MainActivity : Activity() {
         (getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager)
             .setPrimaryClip(ClipData.newPlainText("Proxy", value))
         status.text = "کپی شد: $value"
+    }
+
+    private fun copyTop(limit: Int) {
+        val items = workingItems.take(limit)
+        if (items.isEmpty()) {
+            status.text = "ابتدا اسکن را اجرا کنید تا پراکسی‌های سالم مشخص شوند."
+            return
+        }
+        val value = items.joinToString("\n") {
+            "${it.candidate.host}:${it.candidate.port}"
+        }
+        (getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager)
+            .setPrimaryClip(ClipData.newPlainText("Working proxies", value))
+        status.text = "${items.size} پراکسی سالم کپی شد."
     }
 
     override fun onDestroy() {
