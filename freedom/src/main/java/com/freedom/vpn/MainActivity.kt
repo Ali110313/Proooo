@@ -99,6 +99,14 @@ class MainActivity : ComponentActivity() {
             }
             root.addView(button, LinearLayout.LayoutParams(-1, -2))
         }
+        action("دریافت کانفیگ رایگان (بدون VPNBook)") {
+            try {
+                startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse("https://freevpnnet.com/create")))
+            } catch (_: Exception) {
+                status.text = "مرورگر در دسترس نیست"
+            }
+        }
+        root.addView(label("این گزینه سرویس جایگزین را باز می‌کند. در صورت موجود بودن سرور رایگان، کانفیگ WireGuard را بساز و سپس از دکمهٔ وارد کردن فایل انتخاب کن.", 12f))
         action("وارد کردن فایل کانفیگ (.conf)") {
             filePicker.launch(arrayOf("text/*", "application/octet-stream"))
         }
