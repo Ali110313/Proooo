@@ -110,12 +110,12 @@ class MainActivity : Activity() {
             if (!response.isSuccessful) error("HTTP ${response.code}")
             val doc = Jsoup.parse(response.body?.string() ?: error("صفحه خالی است"))
             val result = mutableListOf<Candidate>()
-            val ipRe = Regex("""(?<![\\d.])((?:\\d{1,3}\\.){3}\\d{1,3})(?![\\d.])""")
+            val ipRe = Regex("""(?<![0-9.])((?:[0-9]{1,3}\\.){3}[0-9]{1,3})(?![0-9.])""")
             for (row in doc.select("tr")) {
                 val text = row.text()
                 val ip = ipRe.find(text)?.groupValues?.get(1) ?: continue
                 val port = row.select("td").asSequence()
-                    .flatMap { Regex("""\\b([1-9]\\d{1,4})\\b""").findAll(it.text()).map { m -> m.groupValues[1].toIntOrNull() } }
+                    .flatMap { Regex("""\\b([1-9][0-9]{1,4})\\b""").findAll(it.text()).map { m -> m.groupValues[1].toIntOrNull() } }
                     .firstOrNull { it != null && it in 1..65535 } ?: continue
                 val lower = text.lowercase()
                 val kind = when {
@@ -140,7 +140,7 @@ class MainActivity : Activity() {
         client.newCall(request).execute().use { response ->
             if (!response.isSuccessful) return null
             val body = response.body?.string()?.trim().orEmpty()
-            if (!Regex("""(?:\\d{1,3}\\.){3}\\d{1,3}""").matches(body)) return null
+            if (!Regex("""(?:[0-9]{1,3}\\.){3}[0-9]{1,3}""").matches(body)) return null
         }
         WorkingProxy(c, ((System.nanoTime() - start) / 1_000_000).coerceAtLeast(1))
     } catch (_: Exception) { null }
