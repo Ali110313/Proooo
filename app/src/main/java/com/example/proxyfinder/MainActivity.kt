@@ -145,7 +145,7 @@ class MainActivity : Activity() {
                 client.newCall(Request.Builder().url(url).build()).execute().use { response ->
                     val body = response.body?.string()?.trim().orEmpty()
                     if (response.isSuccessful &&
-                        Regex("""(?:[0-9]{1,3}\\.){3}[0-9]{1,3}""").matches(body)) {
+                        Regex("""(?:[0-9]{1,3}\.){3}[0-9]{1,3}""").matches(body)) {
                         return WorkingProxy(c, ((System.nanoTime() - start) / 1_000_000).coerceAtLeast(1))
                     }
                 }
