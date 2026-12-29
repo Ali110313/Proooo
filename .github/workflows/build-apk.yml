@@ -25,8 +25,8 @@ jobs:
           gradle-version: '8.7'
       - name: Build both debug APKs
         run: |
-          echo "Building Proxy Finder HTTP and SOCKS5 checks plus Freedom VPN"
-          gradle :app:assembleDebug :freedom:assembleDebug
+          echo "Building Proxy Finder, Freedom VPN, and Laughbar"
+          gradle :app:assembleDebug :freedom:assembleDebug :laughbar:assembleDebug
       - name: Upload Proxy Finder APK
         uses: actions/upload-artifact@v4
         with:
@@ -39,5 +39,13 @@ jobs:
         with:
           name: FreedomVPN-APK
           path: freedom/build/outputs/apk/debug/freedom-debug.apk
+          if-no-files-found: error
+          retention-days: 7
+
+      - name: Upload Laughbar APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: Laughbar-APK
+          path: laughbar/build/outputs/apk/debug/laughbar-debug.apk
           if-no-files-found: error
           retention-days: 7
