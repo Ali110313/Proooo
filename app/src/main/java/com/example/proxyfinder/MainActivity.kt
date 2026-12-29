@@ -176,8 +176,11 @@ class MainActivity : Activity() {
                     } else {
                         best = sorted.first()
                         workingItems = sorted
-                        status.text = "${sorted.size} پراکسی اتصال موفق داشتند."
+                        val httpCount = sorted.count { it.candidate.kind == "HTTP" }
+                        val socksCount = sorted.count { it.candidate.kind == "SOCKS5" }
+                        status.text = "${sorted.size} پراکسی پاسخ دادند | HTTP: $httpCount | SOCKS5: $socksCount"
                         output.text = buildString {
+                            append("HTTP سالم: $httpCount | SOCKS5 سالم: $socksCount\n")
                             append("بهترین گزینه: ${sorted[0].candidate.host}:${sorted[0].candidate.port}\n")
                             append("نوع: ${sorted[0].candidate.kind} | زمان پاسخ: ${sorted[0].latencyMs} ms\n\n")
                             append("فهرست همه پراکسی‌های سالم (نوع هرکدام کنار آدرس):\n")
@@ -248,7 +251,6 @@ class MainActivity : Activity() {
         val textFeeds = listOf(
             "https://raw.githubusercontent.com/monosans/proxy-list/main/proxies/http.txt",
             "https://raw.githubusercontent.com/monosans/proxy-list/main/proxies/socks5.txt",
-            "https://raw.githubusercontent.com/iplocate/free-proxy-list/main/all-proxies.txt"
         )
         for (feedUrl in textFeeds) {
             try {
