@@ -3,6 +3,7 @@ package com.laughbar.app
 import android.app.Activity
 import android.content.Intent
 import android.graphics.Typeface
+import android.text.Html
 import android.net.Uri
 import android.os.Bundle
 import android.view.Gravity
@@ -23,7 +24,7 @@ import java.net.HttpURLConnection
 import java.net.URL
 import java.util.concurrent.TimeUnit
 
-data class JokeItem(val title: String, val source: String, val link: String, val date: String)
+data class JokeItem(val title: String, val source: String, val link: String, val date: String, val description: String = "")
 
 object RssFeeds {
     private val feeds = listOf(
@@ -43,19 +44,20 @@ object RssFeeds {
                 val p = XmlPullParserFactory.newInstance().newPullParser()
                 p.setInput(input, "UTF-8")
                 val out = mutableListOf<JokeItem>()
-                var inside = false; var title = ""; var link = ""; var source = "Google News"; var date = ""
+                var inside = false; var title = ""; var link = ""; var source = "Google News"; var date = ""; var description = ""
                 var event = p.eventType
                 while (event != org.xmlpull.v1.XmlPullParser.END_DOCUMENT) {
                     if (event == org.xmlpull.v1.XmlPullParser.START_TAG) {
                         when (p.name) {
-                            "item" -> { inside = true; title = ""; link = ""; source = "Google News"; date = "" }
+                            "item" -> { inside = true; title = ""; link = ""; source = "Google News"; date = ""; description = "" }
                             "title" -> if (inside) title = p.nextText()
                             "link" -> if (inside) link = p.nextText()
                             "source" -> if (inside) source = p.nextText()
                             "pubDate" -> if (inside) date = p.nextText().take(16)
+                            "description" -> if (inside) description = p.nextText()
                         }
                     } else if (event == org.xmlpull.v1.XmlPullParser.END_TAG && p.name == "item" && inside) {
-                        if (title.isNotBlank() && link.startsWith("https://")) out.add(JokeItem(title, source, link, date))
+                        if (title.isNotBlank() && link.startsWith("https://")) out.add(JokeItem(title, source, link, date, description))
                         inside = false
                     }
                     event = p.next()
@@ -148,9 +150,14 @@ class MainActivity : Activity() {
             card.addView(TextView(this).apply {
                 text = "${item.source} • ${item.date}"; textSize = 12f; setTextColor(0xFF8D6E63.toInt()); setPadding(0, 5, 0, 5)
             })
+            val body = Html.fromHtml(item.description, Html.FROM_HTML_MODE_COMPACT).toString().trim()
+            card.addView(TextView(this).apply {
+                text = if (body.isNotBlank()) body else "خلاصه‌ای از این مطلب در خوراک خبری موجود نیست."
+                textSize = 15f; setTextColor(0xFF4E342E.toInt()); setPadding(0, 8, 0, 12)
+            })
             val actions = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
             actions.addView(Button(this@MainActivity).apply {
-                text = "ادامه در سایت"; setOnClickListener { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(item.link))) }
+                text = "مشاهده منبع"; setOnClickListener { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(item.link))) }
             }, LinearLayout.LayoutParams(0, -2, 1f))
             actions.addView(Button(this@MainActivity).apply {
                 text = if (saved.contains(item.link)) "★ ذخیره" else "☆ علاقه‌مندی"
