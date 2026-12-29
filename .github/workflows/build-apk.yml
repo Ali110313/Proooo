@@ -25,7 +25,7 @@ jobs:
           gradle-version: '8.7'
       - name: Build both debug APKs
         run: |
-          echo "Building Proxy Finder with protocol labels and Freedom VPN"
+          echo "Building Proxy Finder HTTP and SOCKS5 checks plus Freedom VPN"
           gradle :app:assembleDebug :freedom:assembleDebug
       - name: Upload Proxy Finder APK
         uses: actions/upload-artifact@v4
