@@ -113,7 +113,7 @@ class MainActivity : Activity() {
 
     private fun loadCache() {
         items = prefs().getString("cache", "").orEmpty().lineSequence().mapNotNull { line ->
-            val p = line.split("\t"); if (p.size == 4) JokeItem(p[0], p[1], p[2], p[3]) else null
+            val p = line.split("\t", limit = 5); if (p.size >= 4) JokeItem(p[0], p[1], p[2], p[3], p.getOrElse(4) { "" }) else null
         }.toList()
     }
 
@@ -123,7 +123,7 @@ class MainActivity : Activity() {
             val fresh = RssFeeds.fetch()
             val merged = (fresh + items).distinctBy { it.link }.take(100)
             if (fresh.isNotEmpty()) prefs().edit().putString("cache", merged.joinToString("\n") {
-                listOf(it.title, it.source, it.link, it.date).joinToString("\t")
+                listOf(it.title, it.source, it.link, it.date, it.description.replace("\t", " ").replace("\n", " ")).joinToString("\t")
             }).putLong("last_sync", System.currentTimeMillis()).apply()
             runOnUiThread {
                 items = merged
@@ -186,7 +186,7 @@ class DailyFetchWorker(context: android.content.Context, params: WorkerParameter
             val old = prefs.getString("cache", "").orEmpty()
             val oldLinks = old.lineSequence().mapNotNull { it.split("\t").getOrNull(2) }.toSet()
             val combined = (fresh.filterNot { oldLinks.contains(it.link) }.map {
-                listOf(it.title, it.source, it.link, it.date).joinToString("\t")
+                listOf(it.title, it.source, it.link, it.date, it.description.replace("\t", " ").replace("\n", " ")).joinToString("\t")
             } + old.lineSequence().filter { it.isNotBlank() }.toList()).take(100)
             prefs.edit().putString("cache", combined.joinToString("\n")).putLong("last_sync", System.currentTimeMillis()).apply()
         }
