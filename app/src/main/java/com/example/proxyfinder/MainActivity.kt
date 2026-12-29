@@ -180,8 +180,8 @@ class MainActivity : Activity() {
                         output.text = buildString {
                             append("بهترین گزینه: ${sorted[0].candidate.host}:${sorted[0].candidate.port}\n")
                             append("نوع: ${sorted[0].candidate.kind} | زمان پاسخ: ${sorted[0].latencyMs} ms\n\n")
-                            append("سه گزینه برتر:\n")
-                            sorted.take(3).forEachIndexed { index, item ->
+                            append("فهرست همه پراکسی‌های سالم (نوع هرکدام کنار آدرس):\n")
+                            sorted.forEachIndexed { index, item ->
                                 append("${index + 1}) ${item.candidate.host}:${item.candidate.port} — ${item.candidate.kind} — ${item.latencyMs} ms\n")
                             }
                             append("\nتست موفق، امنیت یا ناشناس‌بودن پراکسی را تضمین نمی‌کند.")
@@ -406,7 +406,7 @@ class MainActivity : Activity() {
             status.text = "ابتدا اسکن را کامل کنید تا پراکسی سالمی انتخاب شود."
             return
         }
-        val value = "${item.candidate.host}:${item.candidate.port}"
+        val value = "${item.candidate.host}:${item.candidate.port} — ${item.candidate.kind}"
         (getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager)
             .setPrimaryClip(ClipData.newPlainText("Proxy", value))
         status.text = "کپی شد: $value"
@@ -419,7 +419,7 @@ class MainActivity : Activity() {
             return
         }
         val value = items.joinToString("\n") {
-            "${it.candidate.host}:${it.candidate.port}"
+            "${it.candidate.host}:${it.candidate.port} — ${it.candidate.kind}"
         }
         (getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager)
             .setPrimaryClip(ClipData.newPlainText("Working proxies", value))
