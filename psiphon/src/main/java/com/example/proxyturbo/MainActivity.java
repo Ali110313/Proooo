@@ -31,18 +31,21 @@ import java.util.concurrent.Executors;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
-/** پروکسی HTTP (با CONNECT) برای «پروکسی بالادست» سایفون. */
+/** پروکسی HTTP و SOCKS5؛ HTTP برای «پروکسی بالادست» سایفون. */
 public class MainActivity extends Activity {
     private static final String CDN = "https://cdn.jsdelivr.net/gh/";
     private static final String RAW = "https://raw.githubusercontent.com/";
     private static final String[][] SOURCES = {
-        {"TheSpeedX/PROXY-List", "master", "http.txt"},
-        {"monosans/proxy-list", "main", "proxies/http.txt"},
-        {"proxifly/free-proxy-list", "main", "proxies/protocols/http/data.txt"},
+        {"TheSpeedX/PROXY-List", "master", "http.txt", "http"},
+        {"monosans/proxy-list", "main", "proxies/http.txt", "http"},
+        {"proxifly/free-proxy-list", "main", "proxies/protocols/http/data.txt", "http"},
+        {"TheSpeedX/PROXY-List", "master", "socks5.txt", "socks5"},
+        {"monosans/proxy-list", "main", "proxies/socks5.txt", "socks5"},
+        {"hookzof/socks5_list", "master", "proxy.txt", "socks5"},
     };
     private static final Pattern ADDRESS =
-            Pattern.compile("^(?:http://)?((?:\\d{1,3}\\.){3}\\d{1,3}):(\\d{1,5})");
-    private static final int MAX_TESTS = 2000;
+            Pattern.compile("^(?:(?:http|socks5)://)?((?:\\d{1,3}\\.){3}\\d{1,3}):(\\d{1,5})");
+    private static final int MAX_TESTS = 3000;
 
     private static final class Item {
         final Tester.Result info;
@@ -60,7 +63,7 @@ public class MainActivity extends Activity {
         }
 
         @Override public String toString() {
-            return (alive ? "🟢 " : "🔴 ") + info.address() + "\n" + info.ms
+            return (alive ? "🟢 " : "🔴 ") + (info.socks ? "SOCKS5  " : "HTTP  ") + info.address() + "\n" + info.ms
                     + " ms  |  موفق " + passed + " از " + checks;
         }
     }
@@ -105,7 +108,9 @@ public class MainActivity extends Activity {
     private void use(Tester.Result r) {
         new AlertDialog.Builder(this)
                 .setTitle(r.address())
-                .setMessage("در سایفون: تنظیمات ← Proxy Settings ← اتصال از طریق HTTP proxy.\n"
+                .setMessage((r.socks
+                        ? "این SOCKS5 است. تنظیمات سایفون معمولاً فقط HTTP می‌پذیرد؛ برای اپ‌های دارای تنظیم SOCKS5 استفاده کنید.\n"
+                        : "در سایفون: تنظیمات ← Proxy Settings ← اتصال از طریق HTTP proxy.\n")
                         + "Host: " + r.host + "\nPort: " + r.port)
                 .setPositiveButton("کپی Host", (d, w) -> copy(r.host))
                 .setNegativeButton("کپی Port", (d, w) -> copy(String.valueOf(r.port)))
@@ -144,11 +149,11 @@ public class MainActivity extends Activity {
 
     private void work(int current) {
         Set<String> all = new LinkedHashSet<>(
-                getPreferences(MODE_PRIVATE).getStringSet("good", Collections.emptySet()));
-        Set<String> cache = getPreferences(MODE_PRIVATE).getStringSet("cache", Collections.emptySet());
+                getPreferences(MODE_PRIVATE).getStringSet("good2", Collections.emptySet()));
+        Set<String> cache = getPreferences(MODE_PRIVATE).getStringSet("cache2", Collections.emptySet());
         Set<String> fresh = download();
         if (!fresh.isEmpty()) {
-            getPreferences(MODE_PRIVATE).edit().putStringSet("cache", fresh).apply();
+            getPreferences(MODE_PRIVATE).edit().putStringSet("cache2", fresh).apply();
         }
         List<String> rest = new ArrayList<>(fresh.isEmpty() ? cache : fresh);
         Collections.shuffle(rest);
@@ -162,8 +167,8 @@ public class MainActivity extends Activity {
         for (String address : batch) {
             pool.execute(() -> {
                 if (current != run) return;
-                String[] p = address.split(":");
-                Tester.Result r = Tester.test(false, p[0], Integer.parseInt(p[1]));
+                String[] p = address.split("[|:]");
+                Tester.Result r = Tester.test(p[0].equals("socks5"), p[1], Integer.parseInt(p[2]));
                 runOnUiThread(() -> {
                     if (current != run) return;
                     if (r != null) {
@@ -186,7 +191,7 @@ public class MainActivity extends Activity {
     /** بهترین‌ها را هر ۲۰ ثانیه دوباره تست می‌کند تا ناپایدارها پایین بروند. */
     private void watch(int current, int round) {
         if (items.isEmpty()) {
-            idle("هیچ پروکسی HTTP جواب نداد.");
+            idle("هیچ پروکسی‌ای جواب نداد.");
             return;
         }
         status.postDelayed(() -> {
@@ -196,7 +201,7 @@ public class MainActivity extends Activity {
             new Thread(() -> {
                 for (Item item : best) {
                     if (current != run) return;
-                    boolean ok = Tester.test(false, item.info.host, item.info.port) != null;
+                    boolean ok = Tester.test(item.info.socks, item.info.host, item.info.port) != null;
                     runOnUiThread(() -> {
                         if (current != run) return;
                         item.checks++;
@@ -216,14 +221,14 @@ public class MainActivity extends Activity {
     private Set<String> download() {
         Set<String> out = new LinkedHashSet<>();
         for (String[] s : SOURCES) {
-            if (!read(CDN + s[0] + "@" + s[1] + "/" + s[2], out)) {
-                read(RAW + s[0] + "/" + s[1] + "/" + s[2], out);
+            if (!read(CDN + s[0] + "@" + s[1] + "/" + s[2], s[3], out)) {
+                read(RAW + s[0] + "/" + s[1] + "/" + s[2], s[3], out);
             }
         }
         return out;
     }
 
-    private boolean read(String url, Set<String> out) {
+    private boolean read(String url, String type, Set<String> out) {
         try {
             HttpURLConnection c = (HttpURLConnection) new URL(url).openConnection();
             c.setConnectTimeout(8000);
@@ -234,7 +239,7 @@ public class MainActivity extends Activity {
                     Matcher m = ADDRESS.matcher(line.trim());
                     if (!m.find()) continue;
                     int port = Integer.parseInt(m.group(2));
-                    if (port > 0 && port <= 65535) out.add(m.group(1) + ":" + port);
+                    if (port > 0 && port <= 65535) out.add(type + "|" + m.group(1) + ":" + port);
                 }
             }
             return true;
@@ -251,10 +256,10 @@ public class MainActivity extends Activity {
     private void save() {
         Set<String> good = new LinkedHashSet<>();
         for (Item i : items) {
-            if (i.checks >= 3 && i.alive && i.passed == i.checks) good.add(i.info.address());
+            if (i.checks >= 3 && i.alive && i.passed == i.checks) good.add((i.info.socks ? "socks5|" : "http|") + i.info.address());
         }
         if (!good.isEmpty()) {
-            getPreferences(MODE_PRIVATE).edit().putStringSet("good", good).apply();
+            getPreferences(MODE_PRIVATE).edit().putStringSet("good2", good).apply();
         }
     }
 
