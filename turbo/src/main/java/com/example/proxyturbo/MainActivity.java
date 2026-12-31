@@ -93,7 +93,7 @@ public class MainActivity extends Activity {
         telegramOnly.setOnCheckedChangeListener((v, on) -> refresh());
         list.setOnItemClickListener((p, v, pos, id) -> open(shown.get(pos)));
         list.setOnItemLongClickListener((p, v, pos, id) -> {
-            copy(shown.get(pos).address());
+            copy(shown.get(pos).info.address());
             return true;
         });
     }
