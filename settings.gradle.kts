@@ -4,4 +4,4 @@ dependencyResolutionManagement {
     repositories { google(); mavenCentral() }
 }
 rootProject.name = "ProxyFinderAndroid"
-include(":app", ":freedom", ":turbo")
+include(":app", ":freedom", ":turbo", ":psiphon")

@@ -28,3 +28,14 @@ jobs:
           name: ProxyTurbo-APK
           path: turbo/build/outputs/apk/debug/turbo-debug.apk
           if-no-files-found: error
+      - name: Live HTTP proxy check
+        continue-on-error: true
+        run: |
+          javac -encoding utf-8 -d /tmp/psi psiphon/src/main/java/com/example/proxyturbo/Tester.java psiphon/check/LiveCheck.java
+          java -cp /tmp/psi LiveCheck
+      - run: gradle :psiphon:assembleDebug
+      - uses: actions/upload-artifact@v4
+        with:
+          name: PsiphonProxy-APK
+          path: psiphon/build/outputs/apk/debug/psiphon-debug.apk
+          if-no-files-found: error
