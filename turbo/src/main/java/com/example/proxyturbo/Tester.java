@@ -71,6 +71,72 @@ public final class Tester {
         return new Result(socks, host, port, ms, telegram);
     }
 
+    private static final String SPEED_HOST = "speed.cloudflare.com";
+    private static final int SPEED_BYTES = 1_500_000;
+    private static final long SPEED_LIMIT_MS = 10_000;
+
+    /** سرعت پایدار به KB/s؛ صفر یعنی ناموفق. */
+    public static int speed(boolean socks, String host, int port) {
+        try (Socket tunnel = open(socks, host, port, SPEED_HOST, 443)) {
+            SSLSocket tls = (SSLSocket) ((SSLSocketFactory) SSLSocketFactory.getDefault())
+                    .createSocket(tunnel, SPEED_HOST, 443, true);
+            SSLParameters params = tls.getSSLParameters();
+            params.setEndpointIdentificationAlgorithm("HTTPS");
+            tls.setSSLParameters(params);
+            tls.getOutputStream().write(("GET /__down?bytes=" + SPEED_BYTES + " HTTP/1.1\r\nHost: "
+                    + SPEED_HOST + "\r\nConnection: close\r\n\r\n")
+                    .getBytes(StandardCharsets.US_ASCII));
+            InputStream in = tls.getInputStream();
+            if (!readLine(in).contains(" 200")) return 0;
+            while (!readLine(in).isEmpty()) {
+                // رد کردن هدرها
+            }
+            return measure(in, SPEED_BYTES, SPEED_LIMIT_MS);
+        } catch (Exception e) {
+            return 0;
+        }
+    }
+
+    /**
+     * سرعت نیمه‌ی اول و دوم جدا حساب می‌شود و کمترین برمی‌گردد،
+     * تا پروکسی‌ای که اول تند است و بعد کند می‌شود امتیاز بالا نگیرد.
+     * اگر در مهلت تعیین‌شده تمام نشود، سرعت دو نیمه‌ی زمان مقایسه می‌شود.
+     */
+    static int measure(InputStream in, int size, long limitMs) {
+        byte[] buf = new byte[8192];
+        long start = System.nanoTime();
+        long limit = limitMs * 1_000_000;
+        long halfBytesAt = 0;
+        int got = 0;
+        int atHalfTime = -1;
+        try {
+            while (got < size) {
+                long t = System.nanoTime() - start;
+                if (t >= limit) break;
+                if (atHalfTime < 0 && t >= limit / 2) atHalfTime = got;
+                int n = in.read(buf);
+                if (n < 0) break;
+                got += n;
+                if (halfBytesAt == 0 && got >= size / 2) halfBytesAt = System.nanoTime() - start;
+            }
+        } catch (IOException e) {
+            // توقف وسط دانلود: پایین‌تر به عنوان شکست حساب می‌شود.
+        }
+        long end = Math.max(1, System.nanoTime() - start);
+        double first;
+        double second;
+        if (got >= size) {
+            first = (size / 2.0) / Math.max(1, halfBytesAt);
+            second = (size / 2.0) / Math.max(1, end - halfBytesAt);
+        } else if (end >= limit && atHalfTime >= 0) {
+            first = atHalfTime / (limit / 2.0);
+            second = (got - atHalfTime) / (end - limit / 2.0);
+        } else {
+            return 0; // اتصال قبل از پایان قطع شد
+        }
+        return (int) (Math.min(first, second) * 1_000_000_000 / 1024);
+    }
+
     static Socket open(boolean socks, String host, int port, String target, int targetPort)
             throws IOException {
         Socket s = new Socket();
