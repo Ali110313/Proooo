@@ -5,61 +5,66 @@ import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.Context;
 import android.content.Intent;
+import android.net.ConnectivityManager;
+import android.net.NetworkCapabilities;
 import android.net.Uri;
 import android.os.Bundle;
 import android.view.WindowManager;
 import android.widget.ArrayAdapter;
 import android.widget.Button;
-import android.widget.CheckBox;
 import android.widget.LinearLayout;
 import android.widget.ListView;
 import android.widget.TextView;
 import android.widget.Toast;
 
-import java.io.BufferedReader;
-import java.io.InputStreamReader;
-import java.net.HttpURLConnection;
-import java.net.URL;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.Callable;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicInteger;
-import java.util.regex.Matcher;
-import java.util.regex.Pattern;
 
 public class MainActivity extends Activity {
-    private static final String CDN = "https://cdn.jsdelivr.net/gh/";
-    private static final String RAW = "https://raw.githubusercontent.com/";
-    // {مخزن, شاخه, فایل, نوع}
-    private static final String[][] SOURCES = {
-        {"TheSpeedX/PROXY-List", "master", "socks5.txt", "socks"},
-        {"TheSpeedX/PROXY-List", "master", "http.txt", "http"},
-        {"hookzof/socks5_list", "master", "proxy.txt", "socks"},
-        {"monosans/proxy-list", "main", "proxies/socks5.txt", "socks"},
-        {"monosans/proxy-list", "main", "proxies/http.txt", "http"},
-    };
-    private static final Pattern ADDRESS =
-            Pattern.compile("^(?:\\w+://)?((?:\\d{1,3}\\.){3}\\d{1,3}):(\\d{1,5})");
-    private static final int MAX_TESTS = 2000;
-    private static final int THREADS = 96;
+    private static final int MAX_TESTS = 900;
+    private static final int WATCHED = 30;
 
-    private static final int SPEED_TESTS = 45;
-    private static final int WATCHED = 10;
-    private static final long PAUSE_MS = 15_000;
+    /** فقط روی نخ رابط کاربری تغییر می‌کند. */
+    private static final class Item {
+        final Mtproto.Proxy proxy;
+        long ms;
+        int checks = 1;
+        int passed = 1;
+        boolean alive = true;
 
-    private final List<Candidate> all = new ArrayList<>();
-    private final List<Candidate> shown = new ArrayList<>();
-    private ArrayAdapter<Candidate> adapter;
-    private Thread worker;
+        Item(Mtproto.Proxy proxy, long ms) {
+            this.proxy = proxy;
+            this.ms = ms;
+        }
+
+        double score() {
+            double ratio = (double) passed / checks;
+            double bonus = proxy.fakeTls() ? 1.3 : 1;
+            return (alive ? 1 : 0.01) * Math.pow(ratio, 4) * bonus * Math.min(checks, 5)
+                    / (500.0 + ms);
+        }
+
+        @Override public String toString() {
+            return (alive ? "🟢 " : "🔴 ") + proxy.server + ":" + proxy.port
+                    + "\n" + ms + " ms  |  موفق " + passed + " از " + checks
+                    + (proxy.fakeTls() ? "  |  FakeTLS" : "");
+        }
+    }
+
+    private final List<Item> items = new ArrayList<>();
+    private ArrayAdapter<Item> adapter;
     private TextView status;
-    private Button scan;
-    private Button retest;
-    private CheckBox telegramOnly;
+    private Button find;
+    private Thread worker;
     private volatile int run;
 
     @Override
@@ -69,157 +74,147 @@ public class MainActivity extends Activity {
         root.setOrientation(LinearLayout.VERTICAL);
         root.setFitsSystemWindows(true);
         root.setPadding(32, 32, 32, 32);
-
-        scan = button(root, "جستجوی جدید");
-        retest = button(root, "تست دوباره‌ی پایدارها");
-        Button stop = button(root, "توقف");
-        Button copyAll = button(root, "کپی ۵ پروکسی برتر");
-        telegramOnly = new CheckBox(this);
-        telegramOnly.setText("فقط مناسب تلگرام");
-        root.addView(telegramOnly);
+        find = new Button(this);
+        find.setText("پیدا کردن پروکسی تلگرام");
+        Button stop = new Button(this);
+        stop.setText("توقف");
         status = new TextView(this);
-        status.setText("لمس: باز کردن در تلگرام (SOCKS5)  |  نگه داشتن: کپی");
-        root.addView(status);
+        status.setText("اول VPN را خاموش کنید. لمس: اتصال در تلگرام  |  نگه داشتن: کپی لینک");
         ListView list = new ListView(this);
-        adapter = new ArrayAdapter<>(this, android.R.layout.simple_list_item_1, shown);
+        adapter = new ArrayAdapter<>(this, android.R.layout.simple_list_item_1, items);
         list.setAdapter(adapter);
+        root.addView(find);
+        root.addView(stop);
+        root.addView(status);
         root.addView(list);
         setContentView(root);
 
-        scan.setOnClickListener(v -> start(false));
-        retest.setOnClickListener(v -> start(true));
-        stop.setOnClickListener(v -> stop());
-        copyAll.setOnClickListener(v -> copyTop());
-        telegramOnly.setOnCheckedChangeListener((v, on) -> refresh());
-        list.setOnItemClickListener((p, v, pos, id) -> open(shown.get(pos)));
+        find.setOnClickListener(v -> start());
+        stop.setOnClickListener(v -> {
+            stopWork();
+            idle("متوقف شد");
+        });
+        list.setOnItemClickListener((p, v, pos, id) -> open(items.get(pos).proxy));
         list.setOnItemLongClickListener((p, v, pos, id) -> {
-            copy(shown.get(pos).info.address());
+            copy(items.get(pos).proxy.link());
             return true;
         });
     }
 
-    private Button button(LinearLayout root, String text) {
-        Button b = new Button(this);
-        b.setText(text);
-        root.addView(b);
-        return b;
+    private boolean vpnActive() {
+        ConnectivityManager cm = (ConnectivityManager) getSystemService(Context.CONNECTIVITY_SERVICE);
+        NetworkCapabilities n = cm.getNetworkCapabilities(cm.getActiveNetwork());
+        return n != null && n.hasTransport(NetworkCapabilities.TRANSPORT_VPN);
     }
 
-    private void start(boolean savedOnly) {
+    private void start() {
+        if (vpnActive()) {
+            status.setText("VPN روشن است و نتیجه را غلط می‌کند. خاموشش کنید و دوباره بزنید.");
+            return;
+        }
         stopWork();
         final int current = run;
-        setBusy(true);
+        find.setEnabled(false);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
-        all.clear();
-        refresh();
-        status.setText("در حال دریافت لیست...");
-        final Set<String> saved = new LinkedHashSet<>(
-                getPreferences(MODE_PRIVATE).getStringSet("good", Collections.emptySet()));
+        items.clear();
+        adapter.notifyDataSetChanged();
+        status.setText("در حال دریافت لیست‌ها...");
         worker = new Thread(() -> {
             try {
-                pipeline(current, saved, savedOnly);
+                work(current);
             } catch (InterruptedException ignored) {
-                // کاربر توقف را زده است.
+                // توقف
             }
         });
         worker.start();
     }
 
-    /** مرحله ۱: اتصال. مرحله ۲: سرعت. مرحله ۳: پایش مداوم دوام. */
-    private void pipeline(int current, Set<String> saved, boolean savedOnly)
-            throws InterruptedException {
-        Set<String> items = new LinkedHashSet<>(saved);
-        if (!savedOnly) {
-            List<String> fresh = new ArrayList<>(download());
-            Collections.shuffle(fresh);
-            items.addAll(fresh);
+    private void work(int current) throws InterruptedException {
+        Set<String> saved = getPreferences(MODE_PRIVATE).getStringSet("good", Collections.emptySet());
+        Set<String> cache = getPreferences(MODE_PRIVATE).getStringSet("cache", Collections.emptySet());
+        Set<String> fresh = Sources.download();
+        if (!fresh.isEmpty()) {
+            getPreferences(MODE_PRIVATE).edit().putStringSet("cache", fresh).apply();
         }
-        List<String> batch = new ArrayList<>(items);
-        batch = batch.subList(0, Math.min(batch.size(), MAX_TESTS));
+        List<String> rest = new ArrayList<>(fresh.isEmpty() ? cache : fresh);
+        Collections.shuffle(rest);
+        Set<String> lines = new LinkedHashSet<>(saved);
+        lines.addAll(rest);
 
-        List<Candidate> alive = Collections.synchronizedList(new ArrayList<>());
-        AtomicInteger count = new AtomicInteger();
-        final int size = batch.size();
-        List<Callable<Void>> jobs = new ArrayList<>();
-        for (String item : batch) {
-            jobs.add(() -> {
-                String[] p = item.split("\\|");
-                Tester.Result r = Tester.test(p[0].equals("socks"), p[1], Integer.parseInt(p[2]));
-                if (r != null) alive.add(new Candidate(r));
-                int n = count.incrementAndGet();
-                if (n % 20 == 0 || n == size) {
-                    say(current, "مرحله ۱ از ۳: اتصال " + n + "/" + size + "  |  وصل: " + alive.size());
-                }
-                return null;
-            });
+        Map<String, Mtproto.Proxy> unique = new LinkedHashMap<>();
+        for (String line : lines) {
+            Mtproto.Proxy p = Mtproto.parse(line);
+            if (p != null) unique.putIfAbsent(p.server + ":" + p.port + ":" + p.secret, p);
+            if (unique.size() >= MAX_TESTS) break;
         }
-        parallel(THREADS, jobs);
-        if (alive.isEmpty()) {
-            finish(current, "پروکسی سالمی پیدا نشد. اینترنت را بررسی و دوباره امتحان کنید.");
+        if (unique.isEmpty()) {
+            runOnUiThread(() -> {
+                if (current == run) idle("لیستی دریافت نشد. یک بار با VPN اپ را باز کنید و دوباره بدون VPN امتحان کنید.");
+            });
             return;
         }
 
-        // ذخیره‌شده‌ها و کم‌تأخیرها اول تست سرعت می‌شوند.
-        List<Candidate> fast = new ArrayList<>(alive);
-        fast.sort((x, y) -> {
-            boolean a = saved.contains(x.key());
-            boolean b = saved.contains(y.key());
-            return a != b ? (a ? -1 : 1) : Long.compare(x.info.ms, y.info.ms);
-        });
-        fast = new ArrayList<>(fast.subList(0, Math.min(fast.size(), SPEED_TESTS)));
-        AtomicInteger measured = new AtomicInteger();
-        final int speedTotal = fast.size();
-        jobs.clear();
-        for (Candidate c : fast) {
+        AtomicInteger count = new AtomicInteger();
+        List<Callable<Void>> jobs = new ArrayList<>();
+        for (Mtproto.Proxy p : unique.values()) {
             jobs.add(() -> {
-                int kbps = Tester.speed(c.info.socks, c.info.host, c.info.port);
-                int n = measured.incrementAndGet();
+                long ms = Mtproto.ping(p);
+                int n = count.incrementAndGet();
                 runOnUiThread(() -> {
                     if (current != run) return;
-                    if (kbps > 0) {
-                        c.record(kbps);
-                        all.add(c);
-                        refresh();
+                    if (ms >= 0) {
+                        items.add(new Item(p, ms));
+                        sort();
                     }
-                    status.setText("مرحله ۲ از ۳: سرعت " + n + "/" + speedTotal);
+                    status.setText("تست " + n + " از " + unique.size() + "  |  وصل: " + items.size());
                 });
                 return null;
             });
         }
-        // تعداد کم، تا تست‌ها پهنای باند هم را نگیرند.
-        parallel(3, jobs);
+        parallel(40, jobs);
 
-        List<Candidate> best = new ArrayList<>(fast);
-        best.removeIf(c -> c.lastSpeed == 0);
-        best.sort((x, y) -> Integer.compare(y.lastSpeed, x.lastSpeed));
-        best = new ArrayList<>(best.subList(0, Math.min(best.size(), WATCHED)));
-        if (best.isEmpty()) {
-            finish(current, "هیچ‌کدام از تست سرعت رد نشدند. دوباره جستجو کنید.");
-            return;
-        }
-
-        // تا وقتی کاربر توقف نزند، بهترین‌ها دوباره سنجیده می‌شوند.
         for (int round = 1; current == run; round++) {
-            Thread.sleep(PAUSE_MS);
-            say(current, "مرحله ۳ از ۳: پایش دوام، دور " + round
-                    + "  (هرچه بیشتر بماند، نتیجه دقیق‌تر است)");
-            for (Candidate c : best) {
-                // هر دور اتصال؛ هر سه دور یک بار سرعت هم.
-                int kbps;
-                if (round % 3 == 0) {
-                    kbps = Tester.speed(c.info.socks, c.info.host, c.info.port);
-                } else {
-                    Tester.Result r = Tester.test(c.info.socks, c.info.host, c.info.port);
-                    kbps = r == null ? 0 : -1;
-                }
-                if (Thread.currentThread().isInterrupted()) return;
+            Thread.sleep(20_000);
+            List<Item> best = new ArrayList<>();
+            java.util.concurrent.FutureTask<Void> pick = new java.util.concurrent.FutureTask<>(() -> {
+                best.addAll(items.subList(0, Math.min(items.size(), WATCHED)));
+                return null;
+            });
+            runOnUiThread(pick);
+            try {
+                pick.get();
+            } catch (java.util.concurrent.ExecutionException e) {
+                throw new IllegalStateException(e);
+            }
+            if (best.isEmpty()) {
                 runOnUiThread(() -> {
-                    if (current != run) return;
-                    c.record(kbps);
-                    refresh();
-                    save();
+                    if (current == run) idle("هیچ پروکسی‌ای جواب نداد. شبکه‌ی دیگری (وای‌فای/دیتا) را امتحان کنید.");
+                });
+                return;
+            }
+            final int r = round;
+            runOnUiThread(() -> {
+                if (current == run) status.setText("پایش پایداری، دور " + r + "  (چند دقیقه صبر کنید)");
+            });
+            jobs.clear();
+            for (Item item : best) {
+                jobs.add(() -> {
+                    long ms = Mtproto.ping(item.proxy);
+                    runOnUiThread(() -> {
+                        if (current != run) return;
+                        item.checks++;
+                        item.alive = ms >= 0;
+                        if (ms >= 0) {
+                            item.passed++;
+                            item.ms = (item.ms * 2 + ms) / 3;
+                        }
+                        sort();
+                        save();
+                    });
+                    return null;
                 });
             }
+            parallel(6, jobs);
         }
     }
 
@@ -232,19 +227,19 @@ public class MainActivity extends Activity {
         }
     }
 
-    private void say(int current, String text) {
-        runOnUiThread(() -> {
-            if (current == run) status.setText(text);
-        });
+    private void sort() {
+        items.sort((a, b) -> Double.compare(b.score(), a.score()));
+        adapter.notifyDataSetChanged();
     }
 
-    private void finish(int current, String text) {
-        runOnUiThread(() -> {
-            if (current != run) return;
-            status.setText(text);
-            setBusy(false);
-            getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
-        });
+    private void save() {
+        Set<String> good = new LinkedHashSet<>();
+        for (Item i : items) {
+            if (i.checks >= 3 && i.alive && i.passed == i.checks) good.add(i.proxy.link());
+        }
+        if (!good.isEmpty()) {
+            getPreferences(MODE_PRIVATE).edit().putStringSet("good", good).apply();
+        }
     }
 
     private void stopWork() {
@@ -252,95 +247,18 @@ public class MainActivity extends Activity {
         if (worker != null) worker.interrupt();
     }
 
-    private void stop() {
-        stopWork();
-        save();
-        setBusy(false);
+    private void idle(String text) {
+        status.setText(text);
+        find.setEnabled(true);
         getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
-        status.setText("متوقف شد");
     }
 
-    private void save() {
-        Set<String> good = new LinkedHashSet<>();
-        for (Candidate c : all) {
-            if (c.stable()) good.add(c.key());
-        }
-        if (!good.isEmpty()) {
-            getPreferences(MODE_PRIVATE).edit().putStringSet("good", good).apply();
-        }
-    }
-
-    private Set<String> download() {
-        Set<String> out = new LinkedHashSet<>();
-        for (String[] s : SOURCES) {
-            String[] urls = {
-                CDN + s[0] + "@" + s[1] + "/" + s[2],
-                RAW + s[0] + "/" + s[1] + "/" + s[2]
-            };
-            // آدرس دوم فقط وقتی امتحان می‌شود که اولی جواب ندهد.
-            for (String url : urls) {
-                if (read(url, s[3], out)) break;
-            }
-        }
-        return out;
-    }
-
-    private boolean read(String url, String type, Set<String> out) {
+    private void open(Mtproto.Proxy p) {
         try {
-            HttpURLConnection c = (HttpURLConnection) new URL(url).openConnection();
-            c.setConnectTimeout(8000);
-            c.setReadTimeout(8000);
-            try (BufferedReader in = new BufferedReader(
-                    new InputStreamReader(c.getInputStream()))) {
-                String line;
-                while ((line = in.readLine()) != null) {
-                    Matcher m = ADDRESS.matcher(line.trim());
-                    if (!m.find()) continue;
-                    int port = Integer.parseInt(m.group(2));
-                    if (port > 0 && port <= 65535) {
-                        out.add(type + "|" + m.group(1) + "|" + port);
-                    }
-                }
-            }
-            return true;
+            startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(p.link())));
         } catch (Exception e) {
-            return false;
+            copy(p.link());
         }
-    }
-
-    private void setBusy(boolean busy) {
-        scan.setEnabled(!busy);
-        retest.setEnabled(!busy);
-    }
-
-    private void refresh() {
-        all.sort((x, y) -> Double.compare(y.score(), x.score()));
-        shown.clear();
-        for (Candidate c : all) {
-            if (!telegramOnly.isChecked() || c.info.telegram) shown.add(c);
-        }
-        adapter.notifyDataSetChanged();
-    }
-
-    private void open(Candidate c) {
-        if (c.info.socks) {
-            try {
-                startActivity(new Intent(Intent.ACTION_VIEW,
-                        Uri.parse("tg://socks?server=" + c.info.host + "&port=" + c.info.port)));
-                return;
-            } catch (Exception ignored) {
-                // تلگرام نصب نیست.
-            }
-        }
-        copy(c.info.address());
-    }
-
-    private void copyTop() {
-        StringBuilder b = new StringBuilder();
-        for (Candidate c : shown.subList(0, Math.min(shown.size(), 5))) {
-            b.append(c.info.socks ? "socks5://" : "http://").append(c.info.address()).append('\n');
-        }
-        if (b.length() > 0) copy(b.toString());
     }
 
     private void copy(String text) {

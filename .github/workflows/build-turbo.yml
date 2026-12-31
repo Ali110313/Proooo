@@ -17,6 +17,11 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.7'
+      - name: Live protocol check
+        continue-on-error: true
+        run: |
+          javac -encoding utf-8 -d /tmp/check turbo/src/main/java/com/example/proxyturbo/Mtproto.java turbo/check/LiveCheck.java
+          java -cp /tmp/check LiveCheck
       - run: gradle :turbo:assembleDebug
       - uses: actions/upload-artifact@v4
         with:
